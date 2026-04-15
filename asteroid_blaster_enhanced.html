@@ -1,0 +1,380 @@
+
+<h2 style="position:absolute;left:-9999px">Enhanced Asteroid Blaster — arrow keys or WASD to move, Space to shoot, collect power-ups</h2>
+<style>
+#gameCanvas{display:block;width:100%;background:#07070f;border-radius:var(--border-radius-lg);touch-action:none;}
+#hud{display:flex;justify-content:space-between;align-items:center;padding:8px 2px;font-size:13px;color:var(--color-text-secondary);}
+#wrapper{position:relative;}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:var(--border-radius-lg);background:rgba(7,7,15,0.88);}
+#overlay h3{font-size:22px;font-weight:500;color:#e8e8f0;margin:0 0 6px;}
+#overlay p{font-size:13px;color:#888790;margin:0 0 6px;text-align:center;}
+#overlay .hi{font-size:12px;color:#5DCAA5;margin:0 0 16px;}
+.obtn{font-size:14px;padding:8px 28px;border-radius:var(--border-radius-md);border:0.5px solid #444;background:transparent;color:#e8e8f0;cursor:pointer;}
+.obtn:hover{background:rgba(255,255,255,0.08);}
+.mobileCtrl{display:flex;gap:8px;justify-content:center;margin-top:8px;}
+.mobileCtrl button{width:44px;height:44px;border-radius:var(--border-radius-md);border:0.5px solid var(--color-border-secondary);background:var(--color-background-secondary);color:var(--color-text-primary);font-size:16px;cursor:pointer;user-select:none;-webkit-user-select:none;}
+.mobileCtrl button:active{background:var(--color-background-tertiary);}
+#pwBar{height:4px;border-radius:2px;background:#1D9E75;transition:width .2s;}
+#pwWrap{width:80px;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);}
+</style>
+
+<div id="hud">
+  <span>Score: <strong id="score">0</strong></span>
+  <span style="display:flex;align-items:center;gap:6px;">Power <div id="pwWrap"><div id="pwBar" style="width:0%"></div></div></span>
+  <span>Lives: <strong id="lives">3</strong></span>
+  <span>Level: <strong id="level">1</strong></span>
+</div>
+<div id="wrapper">
+  <canvas id="gameCanvas" width="660" height="430"></canvas>
+  <div id="overlay">
+    <h3>Asteroid Blaster</h3>
+    <p>Arrow keys / WASD · Space to shoot<br>Collect power-ups · Watch for UFOs</p>
+    <div class="hi" id="hiDisp">Best: 0</div>
+    <button class="obtn" id="startBtn">Start game</button>
+  </div>
+</div>
+<div class="mobileCtrl">
+  <button id="btnL">&#8592;</button>
+  <button id="btnU">&#8593;</button>
+  <button id="btnD">&#8595;</button>
+  <button id="btnR">&#8594;</button>
+  <button id="btnFire" style="width:64px">Fire</button>
+</div>
+
+<script>
+const canvas=document.getElementById('gameCanvas');
+const ctx=canvas.getContext('2d');
+const W=canvas.width,H=canvas.height;
+const overlay=document.getElementById('overlay');
+const scoreEl=document.getElementById('score');
+const livesEl=document.getElementById('lives');
+const levelEl=document.getElementById('level');
+const pwBar=document.getElementById('pwBar');
+const hiDisp=document.getElementById('hiDisp');
+
+let ship,bullets,asteroids,particles,powerups,ufos,ufoBullets;
+let score,lives,level,gameOver,running,frameId,highScore=0;
+let stars=[];
+let combo=0,comboTimer=0,comboDisplay=[];
+let screenShake=0;
+const keys={};
+const mobileKeys={left:false,right:false,up:false,down:false,fire:false};
+
+for(let i=0;i<120;i++) stars.push({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.2+0.2,b:Math.random()*0.6+0.2,f:Math.random()*0.02+0.005});
+
+function dist(ax,ay,bx,by){return Math.hypot(ax-bx,ay-by);}
+function wrap(o){if(o.x<-o.r)o.x=W+o.r;if(o.x>W+o.r)o.x=-o.r;if(o.y<-o.r)o.y=H+o.r;if(o.y>H+o.r)o.y=-o.r;}
+function rnd(a,b){return a+Math.random()*(b-a);}
+
+function initGame(){
+  ship={x:W/2,y:H/2,angle:-Math.PI/2,vx:0,vy:0,r:13,inv:0,shooting:0,power:0,shield:0,multi:1,spread:false,rapid:false,powerTimer:0};
+  bullets=[];asteroids=[];particles=[];powerups=[];ufos=[];ufoBullets=[];
+  score=0;lives=3;level=1;gameOver=false;combo=0;comboTimer=0;comboDisplay=[];
+  spawnAsteroids(4);
+  updateUI();
+}
+
+function spawnAsteroids(n){
+  for(let i=0;i<n;i++){
+    let x,y;
+    do{x=Math.random()*W;y=Math.random()*H;}while(dist(x,y,ship.x,ship.y)<110);
+    addAsteroid(x,y,36+rnd(0,16),1);
+  }
+}
+
+function addAsteroid(x,y,r,tier){
+  const spd=(0.55+rnd(0,0.9))*(1+level*0.1);
+  const ang=Math.random()*Math.PI*2;
+  const pts=[];const n=8+Math.floor(rnd(0,5));
+  for(let i=0;i<n;i++){const a=(i/n)*Math.PI*2;const rr=r*(0.68+rnd(0,0.42));pts.push([Math.cos(a)*rr,Math.sin(a)*rr]);}
+  asteroids.push({x,y,vx:Math.cos(ang)*spd,vy:Math.sin(ang)*spd,r,tier,pts,rot:0,rotSpd:(Math.random()-0.5)*0.035});
+}
+
+function spawnUFO(){
+  const side=Math.random()<0.5;
+  ufos.push({x:side?-20:W+20,y:rnd(60,H-60),vx:side?rnd(0.8,1.6):-rnd(0.8,1.6),vy:rnd(-0.4,0.4),r:16,hp:2,shootTimer:80+Math.random()*60});
+}
+
+function spawnPowerup(x,y){
+  if(Math.random()>0.35)return;
+  const types=['shield','multi','rapid','spread'];
+  const type=types[Math.floor(Math.random()*types.length)];
+  powerups.push({x,y,type,r:10,life:400,pulse:0});
+}
+
+function shoot(){
+  if(ship.shooting>0)return;
+  const cd=ship.rapid?6:14;
+  ship.shooting=cd;
+  const bullets_to_add=[];
+  if(ship.spread){
+    for(let d=-1;d<=1;d++){
+      const a=ship.angle+d*0.22;
+      bullets_to_add.push({x:ship.x+Math.cos(a)*ship.r,y:ship.y+Math.sin(a)*ship.r,vx:Math.cos(a)*9,vy:Math.sin(a)*9,life:52,power:ship.multi>1});
+    }
+  } else {
+    for(let m=0;m<ship.multi;m++){
+      const off=(m-(ship.multi-1)/2)*7;
+      const ox=Math.sin(ship.angle)*off, oy=-Math.cos(ship.angle)*off;
+      bullets_to_add.push({x:ship.x+Math.cos(ship.angle)*ship.r+ox,y:ship.y+Math.sin(ship.angle)*ship.r+oy,vx:Math.cos(ship.angle)*9,vy:Math.sin(ship.angle)*9,life:52,power:ship.multi>1});
+    }
+  }
+  for(let b of bullets_to_add)bullets.push(b);
+}
+
+function explode(x,y,n,color,big){
+  screenShake=big?10:4;
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,s=big?(1.5+rnd(0,3.5)):(0.8+rnd(0,2));
+    particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:big?(35+rnd(0,30)):(18+rnd(0,20)),maxLife:0,color,size:big?rnd(1.5,3):rnd(0.8,2)});
+  }
+  for(let p of particles.slice(-n))p.maxLife=p.life;
+}
+
+function floatText(x,y,text,color){
+  comboDisplay.push({x,y,text,color,life:55,vy:-0.8});
+}
+
+function updateUI(){
+  scoreEl.textContent=score;
+  livesEl.textContent=lives;
+  levelEl.textContent=level;
+  const pct=Math.min(100,ship.power*4);
+  pwBar.style.width=pct+'%';
+  pwBar.style.background=ship.power>20?'#EF9F27':ship.power>10?'#1D9E75':'#1D9E75';
+}
+
+function update(){
+  if(gameOver)return;
+
+  stars.forEach(s=>{s.b+=s.f;if(s.b>0.8||s.b<0.2)s.f*=-1;});
+
+  const turn=0.058,thrust=0.2,drag=0.983;
+  if(keys['ArrowLeft']||keys['a']||keys['A']||mobileKeys.left)ship.angle-=turn;
+  if(keys['ArrowRight']||keys['d']||keys['D']||mobileKeys.right)ship.angle+=turn;
+  if(keys['ArrowUp']||keys['w']||keys['W']||mobileKeys.up){
+    ship.vx+=Math.cos(ship.angle)*thrust;ship.vy+=Math.sin(ship.angle)*thrust;
+    for(let i=0;i<2;i++)particles.push({x:ship.x-Math.cos(ship.angle)*(ship.r+2)+rnd(-3,3),y:ship.y-Math.sin(ship.angle)*(ship.r+2)+rnd(-3,3),vx:-Math.cos(ship.angle)*rnd(1,3)+rnd(-0.5,0.5),vy:-Math.sin(ship.angle)*rnd(1,3)+rnd(-0.5,0.5),life:12,maxLife:12,color:'#5DCAA5',size:1.5});
+  }
+  if(keys['ArrowDown']||keys['s']||keys['S']||mobileKeys.down){ship.vx-=Math.cos(ship.angle)*thrust*0.4;ship.vy-=Math.sin(ship.angle)*thrust*0.4;}
+  if(keys[' ']||mobileKeys.fire)shoot();
+
+  const spd=Math.hypot(ship.vx,ship.vy);
+  if(spd>7){ship.vx=ship.vx/spd*7;ship.vy=ship.vy/spd*7;}
+  ship.vx*=drag;ship.vy*=drag;
+  ship.x+=ship.vx;ship.y+=ship.vy;
+  wrap(ship);
+  if(ship.inv>0)ship.inv--;
+  if(ship.shooting>0)ship.shooting--;
+  if(ship.shield>0)ship.shield--;
+  if(ship.powerTimer>0){ship.powerTimer--;if(ship.powerTimer===0){ship.multi=1;ship.spread=false;ship.rapid=false;}}
+  if(comboTimer>0)comboTimer--;else combo=0;
+
+  for(let b of bullets){b.x+=b.vx;b.y+=b.vy;b.life--;wrap(b);}
+  bullets=bullets.filter(b=>b.life>0);
+
+  for(let b of ufoBullets){b.x+=b.vx;b.y+=b.vy;b.life--;}
+  ufoBullets=ufoBullets.filter(b=>b.life>0);
+
+  for(let a of asteroids){a.x+=a.vx;a.y+=a.vy;a.rot+=a.rotSpd;wrap(a);}
+
+  for(let u of ufos){
+    u.x+=u.vx;u.y+=u.vy;
+    if(u.y<30)u.vy=Math.abs(u.vy);if(u.y>H-30)u.vy=-Math.abs(u.vy);
+    u.shootTimer--;
+    if(u.shootTimer<=0){
+      u.shootTimer=70+Math.random()*60;
+      const a=Math.atan2(ship.y-u.y,ship.x-u.x);
+      ufoBullets.push({x:u.x,y:u.y,vx:Math.cos(a)*4.5,vy:Math.sin(a)*4.5,life:80});
+    }
+  }
+  ufos=ufos.filter(u=>u.x>-60&&u.x<W+60);
+
+  for(let p of powerups){p.life--;p.pulse+=0.08;p.y+=Math.sin(p.pulse)*0.3;}
+  powerups=powerups.filter(p=>p.life>0);
+
+  for(let i=bullets.length-1;i>=0;i--){
+    const b=bullets[i];
+    let hit=false;
+    for(let j=ufos.length-1;j>=0;j--){
+      const u=ufos[j];
+      if(dist(b.x,b.y,u.x,u.y)<u.r+3){
+        u.hp--;bullets.splice(i,1);hit=true;
+        if(u.hp<=0){explode(u.x,u.y,18,'#D4537E',true);ufos.splice(j,1);score+=300;combo++;comboTimer=90;floatText(u.x,u.y-20,combo>1?`x${combo} UFO!`:'UFO!','#D4537E');}
+        else explode(u.x,u.y,5,'#D4537E',false);
+        updateUI();break;
+      }
+    }
+    if(hit)continue;
+    for(let j=asteroids.length-1;j>=0;j--){
+      const a=asteroids[j];
+      if(dist(b.x,b.y,a.x,a.y)<a.r*0.88){
+        explode(a.x,a.y,a.tier===1?16:9,a.tier===1?'#888790':a.tier===2?'#5DCAA5':'#EF9F27',a.tier===1);
+        bullets.splice(i,1);asteroids.splice(j,1);
+        combo++;comboTimer=90;
+        const pts=a.tier===1?20:a.tier===2?50:100;
+        const bonus=combo>2?pts*Math.min(combo,5):pts;
+        score+=bonus;
+        if(combo>1)floatText(a.x,a.y-18,`x${combo}  +${bonus}`,'#EF9F27');
+        if(a.tier<3){const nr=a.r*0.52;addAsteroid(a.x+rnd(-15,15),a.y+rnd(-15,15),nr,a.tier+1);addAsteroid(a.x+rnd(-15,15),a.y+rnd(-15,15),nr,a.tier+1);}
+        else spawnPowerup(a.x,a.y);
+        updateUI();break;
+      }
+    }
+  }
+
+  if(ship.inv===0){
+    for(let b of ufoBullets){
+      if(dist(b.x,b.y,ship.x,ship.y)<ship.r+3){
+        ufoBullets.splice(ufoBullets.indexOf(b),1);
+        if(ship.shield>0){ship.shield=0;explode(ship.x,ship.y,10,'#378ADD',false);break;}
+        hitShip();break;
+      }
+    }
+    for(let a of asteroids){
+      if(dist(ship.x,ship.y,a.x,a.y)<a.r*0.72+ship.r*0.72){
+        if(ship.shield>0){ship.shield=0;explode(ship.x,ship.y,10,'#378ADD',false);break;}
+        hitShip();break;
+      }
+    }
+    for(let i=powerups.length-1;i>=0;i--){
+      const p=powerups[i];
+      if(dist(ship.x,ship.y,p.x,p.y)<ship.r+p.r){
+        applyPowerup(p.type);powerups.splice(i,1);
+        floatText(ship.x,ship.y-24,p.type.toUpperCase(),'#1D9E75');
+        ship.power=Math.min(25,ship.power+8);updateUI();
+      }
+    }
+  }
+
+  for(let p of particles){p.x+=p.vx;p.y+=p.vy;p.vx*=0.93;p.vy*=0.93;p.life--;}
+  particles=particles.filter(p=>p.life>0);
+  for(let c of comboDisplay){c.x+=rnd(-0.2,0.2);c.y+=c.vy;c.life--;}
+  comboDisplay=comboDisplay.filter(c=>c.life>0);
+
+  if(screenShake>0)screenShake-=0.8;
+  if(asteroids.length===0&&ufos.length===0){
+    level++;updateUI();
+    spawnAsteroids(3+level);
+    if(level%2===0)setTimeout(()=>spawnUFO(),3000);
+  }
+  if(level>2&&asteroids.length>0&&ufos.length===0&&Math.random()<0.0004)spawnUFO();
+}
+
+function hitShip(){
+  explode(ship.x,ship.y,22,'#D85A30',true);
+  lives--;combo=0;updateUI();
+  if(lives<=0){endGame();return;}
+  ship.vx=0;ship.vy=0;ship.x=W/2;ship.y=H/2;ship.inv=150;
+}
+
+function applyPowerup(type){
+  ship.powerTimer=600;
+  if(type==='shield')ship.shield=300;
+  if(type==='multi')ship.multi=3;
+  if(type==='rapid')ship.rapid=true;
+  if(type==='spread')ship.spread=true;
+}
+
+const pwColors={shield:'#378ADD',multi:'#EF9F27',rapid:'#5DCAA5',spread:'#D4537E'};
+const pwLabels={shield:'SH',multi:'3x',rapid:'RR',spread:'SP'};
+
+function draw(){
+  ctx.save();
+  if(screenShake>0){ctx.translate(rnd(-screenShake,screenShake),rnd(-screenShake,screenShake));}
+  ctx.fillStyle='#07070f';ctx.fillRect(0,0,W,H);
+
+  for(let s of stars){
+    ctx.globalAlpha=s.b;ctx.fillStyle='#fff';
+    ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  for(let p of particles){
+    ctx.globalAlpha=p.life/(p.maxLife||30);
+    ctx.fillStyle=p.color;
+    ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  for(let a of asteroids){
+    ctx.save();ctx.translate(a.x,a.y);ctx.rotate(a.rot);
+    ctx.strokeStyle=a.tier===1?'#888790':a.tier===2?'#5DCAA5':'#EF9F27';
+    ctx.lineWidth=1.8;ctx.beginPath();
+    ctx.moveTo(a.pts[0][0],a.pts[0][1]);
+    for(let i=1;i<a.pts.length;i++)ctx.lineTo(a.pts[i][0],a.pts[i][1]);
+    ctx.closePath();ctx.stroke();ctx.restore();
+  }
+
+  for(let u of ufos){
+    ctx.save();ctx.translate(u.x,u.y);
+    ctx.strokeStyle='#D4537E';ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.ellipse(0,0,18,8,0,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();ctx.ellipse(0,-5,9,6,0,0,Math.PI);ctx.stroke();
+    ctx.beginPath();ctx.arc(0,0,3,0,Math.PI*2);ctx.fillStyle='#ED93B1';ctx.fill();
+    ctx.restore();
+  }
+
+  for(let p of powerups){
+    const c=pwColors[p.type];
+    ctx.save();ctx.translate(p.x,p.y);
+    ctx.strokeStyle=c;ctx.lineWidth=1.5;
+    const sc=0.92+Math.sin(p.pulse)*0.08;
+    ctx.scale(sc,sc);
+    ctx.beginPath();ctx.arc(0,0,p.r,0,Math.PI*2);ctx.stroke();
+    ctx.fillStyle=c;ctx.globalAlpha=0.15;ctx.fill();ctx.globalAlpha=1;
+    ctx.fillStyle=c;ctx.font='500 9px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(pwLabels[p.type],0,0);
+    ctx.restore();
+  }
+
+  for(let b of bullets){
+    ctx.fillStyle=b.power?'#EF9F27':'#85B7EB';
+    ctx.beginPath();ctx.arc(b.x,b.y,b.power?3:2.2,0,Math.PI*2);ctx.fill();
+  }
+  for(let b of ufoBullets){
+    ctx.fillStyle='#ED93B1';
+    ctx.beginPath();ctx.arc(b.x,b.y,2.5,0,Math.PI*2);ctx.fill();
+  }
+
+  if(!gameOver&&(ship.inv===0||Math.floor(ship.inv/8)%2===0)){
+    ctx.save();ctx.translate(ship.x,ship.y);ctx.rotate(ship.angle);
+    if(ship.shield>0){ctx.strokeStyle='rgba(55,138,221,0.5)';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,ship.r+6,0,Math.PI*2);ctx.stroke();}
+    ctx.strokeStyle='#e8e8f0';ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(15,0);ctx.lineTo(-9,9);ctx.lineTo(-5,0);ctx.lineTo(-9,-9);ctx.closePath();ctx.stroke();
+    if(ship.rapid||ship.multi>1||ship.spread){ctx.strokeStyle=ship.rapid?'#5DCAA5':ship.multi>1?'#EF9F27':'#D4537E';ctx.lineWidth=0.8;ctx.beginPath();ctx.arc(0,0,ship.r+2,0,Math.PI*2);ctx.stroke();}
+    ctx.restore();
+  }
+
+  for(let c of comboDisplay){
+    ctx.globalAlpha=Math.min(1,c.life/20);
+    ctx.fillStyle=c.color;ctx.font='500 13px sans-serif';ctx.textAlign='center';
+    ctx.fillText(c.text,c.x,c.y);
+  }
+  ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+function gameLoop(){frameId=requestAnimationFrame(gameLoop);update();draw();}
+
+function endGame(){
+  gameOver=true;
+  if(score>highScore)highScore=score;
+  hiDisp.textContent='Best: '+highScore;
+  overlay.innerHTML=`<h3>Game over</h3><p>Score: ${score} &nbsp;·&nbsp; Level ${level}</p><div class="hi">Best: ${highScore}</div><button class="obtn" onclick="restartGame()">Play again</button>`;
+  overlay.style.display='flex';
+}
+
+function restartGame(){overlay.style.display='none';initGame();}
+
+document.getElementById('startBtn').onclick=()=>{overlay.style.display='none';initGame();if(!running){running=true;gameLoop();}};
+document.addEventListener('keydown',e=>{keys[e.key]=true;if(e.key===' ')e.preventDefault();});
+document.addEventListener('keyup',e=>{keys[e.key]=false;});
+
+const btnMap={btnL:'left',btnR:'right',btnU:'up',btnD:'down',btnFire:'fire'};
+for(const[id,k]of Object.entries(btnMap)){
+  const el=document.getElementById(id);
+  el.addEventListener('pointerdown',e=>{mobileKeys[k]=true;if(k==='fire')shoot();e.preventDefault();});
+  el.addEventListener('pointerup',()=>{mobileKeys[k]=false;});
+  el.addEventListener('pointerleave',()=>{mobileKeys[k]=false;});
+}
+</script>
